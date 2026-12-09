@@ -116,12 +116,19 @@ pub fn enable(content: &str, service: &str) -> Result<String> {
 
 pub struct PamFiles {
     dir: PathBuf,
+    /// Package-owned defaults (Fedora ships e.g. polkit-1 only there). PAM
+    /// reads `/etc/pam.d/<service>` first and falls back to these.
+    vendor: Vec<PathBuf>,
     backups: PathBuf,
 }
 
 impl PamFiles {
     pub fn new(state_dir: &Path) -> Self {
-        Self { dir: "/etc/pam.d".into(), backups: state_dir.join("pam-backup") }
+        Self {
+            dir: "/etc/pam.d".into(),
+            vendor: vec!["/usr/lib/pam.d".into(), "/usr/share/pam.d".into()],
+            backups: state_dir.join("pam-backup"),
+        }
     }
 
     fn path(&self, service: &str) -> Result<PathBuf> {
@@ -131,14 +138,28 @@ impl PamFiles {
         Ok(self.dir.join(service))
     }
 
+    fn vendor_content(&self, service: &str) -> Option<String> {
+        self.vendor.iter().find_map(|d| std::fs::read_to_string(d.join(service)).ok())
+    }
+
+    /// The file PAM actually uses: ours in /etc, else the vendor default.
+    fn read(&self, service: &str) -> Result<String> {
+        let path = self.path(service)?;
+        match std::fs::read_to_string(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => self
+                .vendor_content(service)
+                .with_context(|| format!("{} not found", path.display())),
+            r => r.with_context(|| format!("reading {}", path.display())),
+        }
+    }
+
     pub fn status(&self, service: &str) -> Option<bool> {
-        let p = self.path(service).ok()?;
-        std::fs::read_to_string(p).ok().map(|c| is_enabled(&c))
+        self.read(service).ok().map(|c| is_enabled(&c))
     }
 
     pub fn set(&self, service: &str, enabled: bool) -> Result<()> {
         let path = self.path(service)?;
-        let content = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        let content = self.read(service)?;
         let new = if enabled { enable(&content, service)? } else { disable(&content) };
         if new == content {
             return Ok(());
@@ -148,6 +169,11 @@ impl PamFiles {
         let backup = self.backups.join(service);
         if !backup.exists() {
             std::fs::write(&backup, &content)?;
+        }
+        // Back to the vendor default: drop the /etc override we created.
+        if !enabled && self.vendor_content(service).is_some_and(|v| v == new) {
+            std::fs::remove_file(&path)?;
+            return Ok(());
         }
         let tmp = path.with_extension("facelock-tmp");
         {
@@ -161,7 +187,7 @@ impl PamFiles {
     }
 
     pub fn gdm_has_keyring(&self) -> bool {
-        std::fs::read_to_string(self.dir.join("gdm-password"))
+        self.read("gdm-password")
             .is_ok_and(|c| c.lines().any(|l| is_auth(l) && l.contains("pam_gnome_keyring.so")))
     }
 }
@@ -234,5 +260,44 @@ mod tests {
         assert!(on.contains("@include common-account"));
         assert_eq!(disable(&on), DEB_GDM);
         assert_eq!(enable(&on, "gdm-password").unwrap(), on);
+    }
+
+    const FEDORA_GDM: &str = "auth     [success=done ignore=ignore default=bad] pam_selinux_permit.so\nauth        substack      password-auth\nauth        optional      pam_gnome_keyring.so\nauth        include       postlogin\n\naccount     required      pam_nologin.so\naccount     include       password-auth\n";
+    const FEDORA_POLKIT: &str = "#%PAM-1.0\n\nauth       include      system-auth\naccount    include      system-auth\npassword   include      system-auth\nsession    include      system-auth\n";
+
+    #[test]
+    fn fedora_gdm_jumps_to_keyring() {
+        let on = enable(FEDORA_GDM, "gdm-password").unwrap();
+        let auth: Vec<&str> = on.lines().filter(|l| is_auth(l)).collect();
+        assert!(auth[0].contains("pam_selinux_permit.so"));
+        assert_eq!(auth[1], "auth       [success=1 default=ignore]  pam_facelock.so keyring");
+        assert_eq!(auth[2], "auth        substack      password-auth");
+        assert!(auth[3].contains("pam_gnome_keyring.so"));
+        assert_eq!(disable(&on), FEDORA_GDM);
+    }
+
+    /// Fedora ships polkit-1 only in /usr/lib/pam.d: enabling writes an /etc
+    /// override, disabling removes it again.
+    #[test]
+    fn vendor_file_gets_an_etc_override() {
+        let root = std::env::temp_dir().join(format!("facelock-pam-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (etc, usr) = (root.join("etc"), root.join("usr"));
+        std::fs::create_dir_all(&etc).unwrap();
+        std::fs::create_dir_all(&usr).unwrap();
+        std::fs::write(usr.join("polkit-1"), FEDORA_POLKIT).unwrap();
+        let pam = PamFiles { dir: etc.clone(), vendor: vec![usr.clone()], backups: root.join("backup") };
+
+        assert_eq!(pam.status("polkit-1"), Some(false));
+        pam.set("polkit-1", true).unwrap();
+        assert!(is_enabled(&std::fs::read_to_string(etc.join("polkit-1")).unwrap()));
+        assert_eq!(std::fs::read_to_string(usr.join("polkit-1")).unwrap(), FEDORA_POLKIT);
+        assert_eq!(pam.status("polkit-1"), Some(true));
+
+        pam.set("polkit-1", false).unwrap();
+        assert!(!etc.join("polkit-1").exists());
+        assert_eq!(pam.status("polkit-1"), Some(false));
+        assert_eq!(pam.status("sudo"), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
