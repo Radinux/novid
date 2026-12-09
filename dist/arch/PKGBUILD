@@ -6,7 +6,7 @@
 # project, and AUR helpers would "upgrade" a local facelock package to it.
 pkgbase=novid
 pkgname=('novid' 'novid-gtk')
-pkgver=0.1.4
+pkgver=0.1.5
 pkgrel=1
 arch=('x86_64')
 url="https://github.com/Radinux/novid"
