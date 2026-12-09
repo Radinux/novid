@@ -33,7 +33,6 @@ const PAM_CONV: c_int = 5;
 const PAM_AUTHTOK: c_int = 6;
 const PAM_ERROR_MSG: c_int = 3;
 const PAM_TEXT_INFO: c_int = 4;
-const PAM_SILENT: c_int = 0x8000;
 
 const BUS_NAME: &str = "org.facelock.Daemon1";
 const PATH: &str = "/org/facelock/Daemon1";
@@ -178,9 +177,12 @@ fn lid_closed() -> bool {
     dir.flatten().any(|e| std::fs::read_to_string(e.path().join("state")).is_ok_and(|s| s.contains("closed")))
 }
 
-fn authenticate(pamh: *mut PamHandle, flags: c_int, opts: &Opts) -> c_int {
+fn authenticate(pamh: *mut PamHandle, opts: &Opts) -> c_int {
     let pam = Pam(pamh);
-    let silent = opts.quiet || flags & PAM_SILENT != 0;
+    // The PAM_SILENT flag is ignored on purpose: sudo >= 1.9.16 passes it by
+    // default (pam_silent), and then nobody would know the camera is waiting
+    // for them. The `quiet` module option hides the messages.
+    let silent = opts.quiet;
     let fr = french();
     let service = pam.item_str(PAM_SERVICE).unwrap_or_default();
 
@@ -283,14 +285,14 @@ fn parse_args(argc: c_int, argv: *const *const c_char) -> Opts {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pam_sm_authenticate(
     pamh: *mut PamHandle,
-    flags: c_int,
+    _flags: c_int,
     argc: c_int,
     argv: *const *const c_char,
 ) -> c_int {
     // Never unwind into C.
     std::panic::catch_unwind(|| {
         let opts = parse_args(argc, argv);
-        authenticate(pamh, flags, &opts)
+        authenticate(pamh, &opts)
     })
     .unwrap_or(PAM_SERVICE_ERR)
 }
