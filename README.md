@@ -12,6 +12,7 @@ and optionally your GNOME keyring too.
 ![Arch Linux](https://img.shields.io/badge/Arch_Linux-supported-1793d1?logo=archlinux&logoColor=white)
 ![Debian](https://img.shields.io/badge/Debian_13-supported-a81d33?logo=debian&logoColor=white)
 ![Ubuntu](https://img.shields.io/badge/Ubuntu_25.04-supported-e95420?logo=ubuntu&logoColor=white)
+![Fedora](https://img.shields.io/badge/Fedora_43-supported-51a2da?logo=fedora&logoColor=white)
 ![GNOME](https://img.shields.io/badge/GTK4_·_libadwaita-app-4a86cf?logo=gnome&logoColor=white)
 
 [Install](#install) · [How it works](#how-it-works) · [Usage](#usage) · [Configuration](#configuration) · [Security](#security-notes)
@@ -54,8 +55,8 @@ Changing a setting goes through polkit and asks for an admin password.
 
 ## Install
 
-> **Requirements:** an infrared camera, systemd, and Arch Linux, Debian 13 or
-> Ubuntu 25.04 (or a derivative). A TPM2 is needed only for the keyring option.
+> **Requirements:** an infrared camera, systemd, and Arch Linux, Debian 13,
+> Ubuntu 25.04 or Fedora 43 (or newer, or a derivative). A TPM2 is needed only for the keyring option.
 
 ### Debian / Ubuntu
 
@@ -67,6 +68,17 @@ sudo apt install ./facelock_*.deb ./facelock-gtk_*.deb
 ```
 
 The packages bundle ONNX Runtime (in `/usr/lib/facelock`) and the models.
+
+### Fedora
+
+Download `novid-*.rpm` and `novid-gtk-*.rpm` from the
+[latest release](https://github.com/Radinux/novid/releases/latest), then:
+
+```sh
+sudo dnf install ./novid-*.rpm
+```
+
+Like the `.deb`, they bundle ONNX Runtime and the models.
 
 ### Arch Linux, or from source
 
@@ -106,8 +118,8 @@ The ONNX models are downloaded and checked by SHA-256: YuNet and SFace from
 ```
 
 facelock is removed from `/etc/pam.d` first, so no PAM stack is left pointing
-to a missing module. `pacman -R novid` and `apt remove facelock` do the
-same, and `apt purge` also deletes the enrolled faces.
+to a missing module. `pacman -R novid`, `dnf remove novid` and `apt remove facelock` do
+the same, and `apt purge` also deletes the enrolled faces.
 
 ## Usage
 
@@ -162,7 +174,7 @@ min_real_score = 0.6 # colour webcams: photo/screen check (MiniFASNet)
 ## Project layout
 
 The commands, services and Debian packages keep the technical name
-`facelock`; the Arch packages are `novid` and `novid-gtk`.
+`facelock`; the Arch and Fedora packages are `novid` and `novid-gtk`.
 
 | Path | What it is |
 | --- | --- |
@@ -171,7 +183,7 @@ The commands, services and Debian packages keep the technical name
 | `crates/pam-facelock` | `pam_facelock.so` |
 | `crates/facelock-cli` | `facelock` command-line client |
 | `gtk/` | `facelock-gtk`, the GTK4 / libadwaita app (Python) |
-| `dist/` | systemd, D-Bus and polkit files, default config, Arch PKGBUILD, Debian package build |
+| `dist/` | systemd, D-Bus and polkit files, default config, Arch PKGBUILD, Debian and Fedora package builds |
 
 ## License
 

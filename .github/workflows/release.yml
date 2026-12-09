@@ -1,6 +1,7 @@
-# Builds the .deb packages on Debian 13 (the oldest supported glibc), checks
-# that they install, load the models and uninstall cleanly, and attaches them
-# to the GitHub release of a v* tag.
+# Builds the .deb packages on Debian 13 and the .rpm packages on Fedora 43
+# (the oldest supported glibc of each), checks that they install, load the
+# models and uninstall cleanly, and attaches them to the GitHub release of a
+# v* tag.
 name: Release
 
 on:
@@ -65,8 +66,55 @@ jobs:
           test ! -e /usr/bin/facelockd
           test ! -e /usr/lib/facelock
 
+  rpm:
+    runs-on: ubuntu-latest
+    container: fedora:43
+    steps:
+      - name: Install build dependencies
+        run: |
+          dnf install -y rpm-build gcc clang clang-devel pkgconf-pkg-config dbus-devel pam-devel \
+            libxcrypt-devel gettext curl git
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Fetch the models
+        run: dist/fetch-models.sh
+      - name: Build the packages
+        run: dist/rpm/build-rpm.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm
+          path: target/rpm/*.rpm
+          if-no-files-found: error
+
+  smoke-test-rpm:
+    needs: rpm
+    runs-on: ubuntu-latest
+    container: fedora:43
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rpm
+      - name: Install
+        run: dnf install -y ./novid-*.rpm dbus-daemon
+      - name: Load ONNX Runtime and the models
+        run: |
+          facelockd --version
+          timeout 30 dbus-run-session -- facelockd --session > log 2>&1 || true
+          cat log
+          grep -q 'models loaded' log
+      - name: Check the GTK app imports
+        run: python3 -c "import sys; sys.path.insert(0, '/usr/share/facelock-gtk'); import facelock_gtk"
+      - name: Uninstall
+        run: |
+          dnf remove -y novid-gtk novid
+          test ! -e /usr/bin/facelockd
+          test ! -e /usr/lib/facelock
+
   release:
-    needs: smoke-test
+    needs: [smoke-test, smoke-test-rpm]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -75,10 +123,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: deb
+      - uses: actions/download-artifact@v4
+        with:
+          name: rpm
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber *.deb
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber *.deb *.rpm
