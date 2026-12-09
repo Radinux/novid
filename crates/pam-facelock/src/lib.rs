@@ -241,6 +241,9 @@ fn authenticate(pamh: *mut PamHandle, flags: c_int, opts: &Opts) -> c_int {
     match res {
         Ok((true, _)) => {
             log(libc::LOG_NOTICE, &format!("{service}: face accepted for {user}"));
+            if !silent {
+                pam.say(PAM_TEXT_INFO, tr(fr, "Face recognized ✓", "Visage reconnu ✓"));
+            }
             PAM_SUCCESS
         }
         Ok((false, reason)) => {
