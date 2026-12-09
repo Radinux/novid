@@ -28,6 +28,9 @@ YES=0
 msg() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m==> warning:\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31m==> error:\033[0m %s\n' "$*" >&2; exit 1; }
+ok() { printf '    \033[1;32m✓\033[0m %s\n' "$*"; }
+bad() { printf '    \033[1;31m✗\033[0m %s\n' "$*"; CHECKS_FAILED=1; }
+note() { printf '    \033[1;33m•\033[0m %s\n' "$*"; }
 
 confirm() {
   [ "$YES" = 1 ] && return 0
@@ -73,6 +76,69 @@ disable_pam() {
   fi
 }
 
+# Checks the installed result and says what is on, one line per check.
+verify_install() {
+  msg "Checking the installation"
+  CHECKS_FAILED=0
+
+  local v
+  if v=$(/usr/bin/facelockd --version 2>/dev/null); then ok "daemon installed ($v)"; else bad "facelockd is missing or does not run"; fi
+
+  local mod owner
+  mod=$(ls /usr/lib/security/pam_facelock.so /usr/lib/*/security/pam_facelock.so 2>/dev/null | head -n1)
+  if [ -z "$mod" ]; then
+    bad "PAM module pam_facelock.so is missing"
+  else
+    local want=facelock
+    if [ "$FAMILY" = arch ]; then
+      want=novid # on Arch, "facelock" is the unrelated AUR project
+      owner=$(pacman -Qqo "$mod" 2>/dev/null)
+    else
+      owner=$(dpkg -S "$mod" 2>/dev/null | cut -d: -f1)
+    fi
+    if [ "$owner" = "$want" ]; then
+      ok "PAM module is NovID's ($mod)"
+    else
+      bad "PAM module $mod belongs to package '${owner:-none}', not NovID"
+    fi
+  fi
+
+  local n
+  n=$(ls /usr/share/facelock/models/*.onnx 2>/dev/null | wc -l)
+  if [ "$n" -ge 4 ]; then ok "models installed ($n)"; else bad "only $n of 4 models in /usr/share/facelock/models"; fi
+
+  # Reading a property starts the daemon through D-Bus if needed and waits
+  # for its models to load.
+  local bus=(busctl --system --timeout=30 get-property org.facelock.Daemon1 /org/facelock/Daemon1 org.facelock.Daemon1)
+  if v=$("${bus[@]}" Version 2>/dev/null); then
+    ok "daemon answers on D-Bus (version ${v#s })"
+    local cam kind
+    cam=$("${bus[@]}" CameraName 2>/dev/null | sed 's/^s "\(.*\)"$/\1/')
+    kind=$("${bus[@]}" CameraKind 2>/dev/null | sed 's/^s "\(.*\)"$/\1/')
+    case "$kind" in
+      ir) ok "infrared camera found: $cam" ;;
+      rgb) note "colour webcam in use (no IR camera): $cam" ;;
+      *) note "no camera found yet (plug one in, or allow colour webcams in NovID)" ;;
+    esac
+  else
+    bad "daemon does not answer on D-Bus (see: journalctl -u facelockd)"
+  fi
+
+  local s on=() off=()
+  for s in sudo polkit-1 gdm-password; do
+    [ -f "/etc/pam.d/$s" ] || continue
+    if grep -q '^[^#]*pam_facelock\.so' "/etc/pam.d/$s"; then on+=("$s"); else off+=("$s"); fi
+  done
+  [ "${#on[@]}" -gt 0 ] && ok "face unlock on for: ${on[*]}"
+  [ "${#off[@]}" -gt 0 ] && note "face unlock off for: ${off[*]} (turn it on in NovID)"
+
+  if [ "$CHECKS_FAILED" = 0 ]; then
+    msg "All checks passed."
+  else
+    warn "some checks failed, see above. Your password keeps working everywhere."
+  fi
+}
+
 purge_state() {
   msg "Deleting enrolled faces, sealed keyring secret and configuration"
   sudo rm -rf /var/lib/facelock /etc/facelock
@@ -108,17 +174,21 @@ arch_install() {
       # project with the same name. Its removal hook rewrites /etc/pam.d too.
       warn "the installed 'facelock' package is another project ($(pacman -Qi facelock | sed -n 's/^URL *: //p')); replacing it with NovID"
       sudo systemctl disable --now facelock-daemon.service 2>/dev/null || true
+      ok "stopped its daemon (facelock-daemon)"
       local hook=/etc/pacman.d/hooks/facelock-pam-remove.hook
       if [ ! -e "$hook" ]; then
         sudo mkdir -p /etc/pacman.d/hooks
         sudo ln -s /dev/null "$hook" && masked="$hook"
+        ok "masked its PAM-removal hook for this transaction"
       fi
     fi
   fi
   msg "Installing the packages (pacman)"
   local rc=0
   sudo pacman -U "${opts[@]}" "${built[@]}" || rc=$?
-  [ -n "$masked" ] && sudo rm -f "$masked"
+  if [ -n "$masked" ]; then
+    sudo rm -f "$masked" && ok "hook unmasked again"
+  fi
   [ "$rc" = 0 ] || die "pacman failed"
   # pacman doesn't restart services; a running daemon would keep the old binary.
   sudo systemctl try-restart facelockd.service
@@ -223,7 +293,8 @@ if [ "$ACTION" = uninstall ]; then
   [ "$PURGE" = 1 ] && purge_state
   msg "facelock removed."
 else
-  msg "facelock installed."
+  msg "NovID installed."
+  verify_install
   echo "    Open “NovID” (facelock-gtk) to add your face and choose where to use it."
   echo "    Your password keeps working everywhere as a fallback."
 fi
