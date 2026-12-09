@@ -78,7 +78,14 @@ Download `novid-*.rpm` and `novid-gtk-*.rpm` from the
 sudo dnf install ./novid-*.rpm
 ```
 
-Like the `.deb`, they bundle ONNX Runtime and the models.
+Like the `.deb`, they bundle ONNX Runtime and the models. Fedora ships some
+PAM files (such as `polkit-1`) only in `/usr/lib/pam.d`: turning face unlock on
+there writes an override in `/etc/pam.d`, and turning it off removes it.
+
+> [!NOTE]
+> The Fedora packages are new and tested in containers only (install, models,
+> uninstall). Face unlock at GDM and polkit with SELinux enforcing has not been
+> checked on real hardware yet: reports are welcome.
 
 ### Arch Linux, or from source
 
@@ -92,15 +99,30 @@ Run it as your normal user; it asks for sudo when needed.
 
 - **Arch** and derivatives: builds the `novid` and `novid-gtk` packages with
   `makepkg` and installs them with `pacman`.
+- **Debian / Ubuntu**: installs the build dependencies, plus Rust through
+  rustup if the packaged version is too old, then builds the `.deb` packages
+  (`dist/debian/build-deb.sh`) and installs them with `apt`.
+
+It ends by checking the result, one line per check: the daemon runs and
+answers on D-Bus, the PAM module and the four models are in place, which
+camera was found, and where face unlock is on.
+
+```text
+==> Checking the installation
+    ✓ daemon installed (facelockd 0.1.6)
+    ✓ PAM module is NovID's (/usr/lib/security/pam_facelock.so)
+    ✓ models installed (4)
+    ✓ daemon answers on D-Bus (version 0.1.6)
+    ✓ infrared camera found: Integrated Camera
+    ✓ face unlock on for: sudo polkit-1 gdm-password
+==> All checks passed.
+```
 
 > [!IMPORTANT]
 > On Arch the packages are named `novid`, not `facelock`: the AUR `facelock`
 > is an unrelated project. If an AUR helper replaced NovID with it, run
 > `./install.sh` again to switch back; your PAM setup and enrolled faces are
 > kept.
-- **Debian / Ubuntu**: installs the build dependencies, plus Rust through
-  rustup if the packaged version is too old, then builds the `.deb` packages
-  (`dist/debian/build-deb.sh`) and installs them with `apt`.
 
 The ONNX models are downloaded and checked by SHA-256: YuNet and SFace from
 [OpenCV Zoo](https://github.com/opencv/opencv_zoo), MiniFASNet from
@@ -137,6 +159,18 @@ facelock rename <id> "New label"
 facelock remove <id>
 ```
 
+**What you see:** while the camera looks for you, `sudo` and the login screen
+show *Looking for your face…*, then *Face recognized ✓*, or the reason it
+failed (*face not recognized*, *looks like a photo or a screen*…) before
+asking for your password. The messages follow your language (English or
+French).
+
+```text
+$ sudo true
+Looking for your face…
+Face recognized ✓
+```
+
 ## Configuration
 
 All the settings live in `/etc/facelock/config.toml`. Every key is optional,
@@ -156,6 +190,17 @@ max_failures = 5     # then wait cooldown_s seconds
 cooldown_s = 30
 min_real_score = 0.6 # colour webcams: photo/screen check (MiniFASNet)
 ```
+
+### PAM module options
+
+The app writes the `/etc/pam.d` lines for you. If you edit them by hand,
+`pam_facelock.so` takes these options:
+
+| Option | Effect |
+| --- | --- |
+| `quiet` | No messages. The messages are shown even when the application asks PAM for silence (sudo ≥ 1.9.16 does so by default with `pam_silent`), because you need to know the camera is waiting for you. |
+| `debug` | More details in the system log (`journalctl -g pam_facelock`). |
+| `keyring` | GDM only: hand the sealed password to `pam_gnome_keyring` after a match. |
 
 ## Security notes
 

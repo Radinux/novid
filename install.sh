@@ -111,7 +111,7 @@ verify_install() {
   # for its models to load.
   local bus=(busctl --system --timeout=30 get-property org.facelock.Daemon1 /org/facelock/Daemon1 org.facelock.Daemon1)
   if v=$("${bus[@]}" Version 2>/dev/null); then
-    ok "daemon answers on D-Bus (version ${v#s })"
+    v=${v#s }; ok "daemon answers on D-Bus (version ${v//\"/})"
     local cam kind
     cam=$("${bus[@]}" CameraName 2>/dev/null | sed 's/^s "\(.*\)"$/\1/')
     kind=$("${bus[@]}" CameraKind 2>/dev/null | sed 's/^s "\(.*\)"$/\1/')
