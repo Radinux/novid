@@ -78,8 +78,14 @@ cd novid
 
 Run it as your normal user; it asks for sudo when needed.
 
-- **Arch** and derivatives: builds the `facelock` and `facelock-gtk` packages
-  with `makepkg` and installs them with `pacman`.
+- **Arch** and derivatives: builds the `novid` and `novid-gtk` packages with
+  `makepkg` and installs them with `pacman`.
+
+> [!IMPORTANT]
+> On Arch the packages are named `novid`, not `facelock`: the AUR `facelock`
+> is an unrelated project. If an AUR helper replaced NovID with it, run
+> `./install.sh` again to switch back; your PAM setup and enrolled faces are
+> kept.
 - **Debian / Ubuntu**: installs the build dependencies, plus Rust through
   rustup if the packaged version is too old, then builds the `.deb` packages
   (`dist/debian/build-deb.sh`) and installs them with `apt`.
@@ -100,7 +106,7 @@ The ONNX models are downloaded and checked by SHA-256: YuNet and SFace from
 ```
 
 facelock is removed from `/etc/pam.d` first, so no PAM stack is left pointing
-to a missing module. `pacman -R facelock` and `apt remove facelock` do the
+to a missing module. `pacman -R novid` and `apt remove facelock` do the
 same, and `apt purge` also deletes the enrolled faces.
 
 ## Usage
@@ -155,7 +161,8 @@ min_real_score = 0.6 # colour webcams: photo/screen check (MiniFASNet)
 
 ## Project layout
 
-The packages, commands and services keep the technical name `facelock`.
+The commands, services and Debian packages keep the technical name
+`facelock`; the Arch packages are `novid` and `novid-gtk`.
 
 | Path | What it is |
 | --- | --- |

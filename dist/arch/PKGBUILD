@@ -1,11 +1,15 @@
 # Builds the working tree two levels up (used by install.sh and for local
 # development). The ONNX models must be in ../../models: install.sh fetches
 # them. The AUR version will fetch a tagged release and the models instead.
-pkgbase=facelock
-pkgname=('facelock' 'facelock-gtk')
+#
+# The packages are named novid, like on the AUR: "facelock" there is another
+# project, and AUR helpers would "upgrade" a local facelock package to it.
+pkgbase=novid
+pkgname=('novid' 'novid-gtk')
 pkgver=0.1.3
-pkgrel=1
+pkgrel=2
 arch=('x86_64')
+url="https://github.com/Radinux/novid"
 license=('GPL-3.0-or-later')
 makedepends=('cargo' 'clang' 'gettext')
 options=('!lto' '!debug')
@@ -25,12 +29,14 @@ build() {
   done
 }
 
-package_facelock() {
+package_novid() {
   pkgdesc="IR face authentication with liveness detection (daemon, PAM module, CLI)"
   license=('GPL-3.0-or-later' 'MIT' 'Apache-2.0')
   depends=('onnxruntime' 'dbus' 'pam' 'polkit' 'systemd' 'libxcrypt')
-  install=facelock.install
-  optdepends=('facelock-gtk: graphical face management')
+  install=novid.install
+  optdepends=('novid-gtk: graphical face management')
+  provides=('facelock')
+  conflicts=('facelock')
   backup=('etc/facelock/config.toml')
 
   local t="$srcdir/target/release"
@@ -52,10 +58,12 @@ package_facelock() {
     "$_root/models/MiniFASNetV1SE.onnx"
 }
 
-package_facelock-gtk() {
-  pkgdesc="GTK4/libadwaita app to manage facelock face profiles"
+package_novid-gtk() {
+  pkgdesc="GTK4/libadwaita app to manage NovID face profiles"
   arch=('any')
-  depends=('facelock' 'python-gobject' 'gtk4' 'libadwaita')
+  depends=('novid' 'python-gobject' 'gtk4' 'libadwaita')
+  provides=('facelock-gtk')
+  conflicts=('facelock-gtk')
 
   cd "$_root/gtk"
   install -Dm755 facelock-gtk "$pkgdir/usr/bin/facelock-gtk"

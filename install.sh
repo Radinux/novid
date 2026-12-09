@@ -86,17 +86,52 @@ arch_install() {
   local noconfirm=()
   [ "$YES" = 1 ] && noconfirm=(--noconfirm)
   sudo pacman -S --needed "${noconfirm[@]}" base-devel
-  msg "Building and installing the packages (makepkg)"
+  msg "Building the packages (makepkg)"
+  (cd dist/arch && makepkg -sf "${noconfirm[@]}")
+  local built=()
+  mapfile -t built < <(cd dist/arch && makepkg --packagelist)
+
   # No --needed: a rebuilt package with the same version must still replace
   # the installed one.
-  (cd dist/arch && makepkg -sfi "${noconfirm[@]}")
+  local opts=("${noconfirm[@]}") masked=""
+  if pacman -Q facelock >/dev/null 2>&1; then
+    # novid conflicts with facelock: pacman removes it in the same
+    # transaction. With --yes, --ask 4 answers that question with yes.
+    [ "$YES" = 1 ] && opts+=(--ask 4)
+    # Skip the removal scriptlets: they would strip the pam_facelock.so lines
+    # from /etc/pam.d, yet the module is replaced in this same transaction.
+    opts+=(--noscriptlet)
+    if [ "$(pacman -Qqo /usr/bin/facelockd 2>/dev/null)" = facelock ]; then
+      msg "Renaming the installed facelock packages to novid"
+    else
+      # An AUR helper replaced NovID with tyvsmith/facelock, an unrelated
+      # project with the same name. Its removal hook rewrites /etc/pam.d too.
+      warn "the installed 'facelock' package is another project ($(pacman -Qi facelock | sed -n 's/^URL *: //p')); replacing it with NovID"
+      sudo systemctl disable --now facelock-daemon.service 2>/dev/null || true
+      local hook=/etc/pacman.d/hooks/facelock-pam-remove.hook
+      if [ ! -e "$hook" ]; then
+        sudo mkdir -p /etc/pacman.d/hooks
+        sudo ln -s /dev/null "$hook" && masked="$hook"
+      fi
+    fi
+  fi
+  msg "Installing the packages (pacman)"
+  local rc=0
+  sudo pacman -U "${opts[@]}" "${built[@]}" || rc=$?
+  [ -n "$masked" ] && sudo rm -f "$masked"
+  [ "$rc" = 0 ] || die "pacman failed"
   # pacman doesn't restart services; a running daemon would keep the old binary.
   sudo systemctl try-restart facelockd.service
 }
 
 arch_uninstall() {
-  local pkgs=()
-  for p in facelock-gtk facelock; do pacman -Q "$p" >/dev/null 2>&1 && pkgs+=("$p"); done
+  local pkgs=() p
+  for p in novid-gtk novid; do pacman -Q "$p" >/dev/null 2>&1 && pkgs+=("$p"); done
+  # Before 0.1.4 the packages were named facelock (not to be confused with
+  # the unrelated AUR facelock, which has no facelockd).
+  if [ "$(pacman -Qqo /usr/bin/facelockd 2>/dev/null)" = facelock ]; then
+    for p in facelock-gtk facelock; do pacman -Q "$p" >/dev/null 2>&1 && pkgs+=("$p"); done
+  fi
   if [ "${#pkgs[@]}" -gt 0 ]; then
     disable_pam # older packages have no pre_remove hook
     msg "Removing ${pkgs[*]}"
