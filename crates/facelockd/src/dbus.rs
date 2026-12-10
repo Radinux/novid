@@ -316,6 +316,14 @@ impl Daemon {
             return Err(denied("root only"));
         }
         uid_of(&user)?;
+        // The TPM unseal takes ~0.6 s: run it while the camera works instead
+        // of after the match. The secret only leaves the daemon on a match;
+        // otherwise it is dropped (and zeroized) unused.
+        let unseal = self.secrets.exists(&user).then(|| {
+            let secrets = self.secrets.clone();
+            let u = user.clone();
+            tokio::task::spawn_blocking(move || secrets.unseal(&u))
+        });
         let (ok, reason) = self.run_verify(&user).await?;
         if !ok {
             return Ok((false, reason, String::new()));
@@ -326,9 +334,8 @@ impl Daemon {
             warn!("not releasing keyring secret for {user}: colour camera");
             return Ok((true, reason, String::new()));
         }
-        let secrets = self.secrets.clone();
-        let u = user.clone();
-        let secret = tokio::task::spawn_blocking(move || secrets.unseal(&u)).await.map_err(failed)?;
+        let Some(unseal) = unseal else { return Ok((true, reason, String::new())) };
+        let secret = unseal.await.map_err(failed)?;
         match secret {
             Ok(Some(s)) => {
                 info!("released keyring secret for {user}");
