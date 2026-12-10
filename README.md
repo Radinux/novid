@@ -159,11 +159,13 @@ facelock rename <id> "New label"
 facelock remove <id>
 ```
 
-**What you see:** while the camera looks for you, `sudo` and the login screen
+**What you see:** while the camera looks for you, `sudo` and polkit prompts
 show *Looking for your face…*, then *Face recognized ✓*, or the reason it
 failed (*face not recognized*, *looks like a photo or a screen*…) before
 asking for your password. The messages follow your language (English or
-French).
+French). The GDM login and lock screen only show why it failed: GNOME keeps
+each message on screen for at least 2 seconds before unlocking, so there the
+unlock itself is the confirmation.
 
 ```text
 $ sudo true

@@ -183,8 +183,12 @@ fn authenticate(pamh: *mut PamHandle, opts: &Opts) -> c_int {
     // default (pam_silent), and then nobody would know the camera is waiting
     // for them. The `quiet` module option hides the messages.
     let silent = opts.quiet;
-    let fr = french();
     let service = pam.item_str(PAM_SERVICE).unwrap_or_default();
+    // GNOME Shell shows every PAM message for at least 2 s and only unlocks
+    // once they have all been shown: at GDM the info messages would add
+    // ~4 s to each face login. The unlock itself is the confirmation there.
+    let greeter = service.starts_with("gdm-");
+    let fr = french();
 
     let Some(user) = pam.user() else { return PAM_USER_UNKNOWN };
 
@@ -225,7 +229,7 @@ fn authenticate(pamh: *mut PamHandle, opts: &Opts) -> c_int {
         }
     }
 
-    if !silent {
+    if !silent && !greeter {
         pam.say(PAM_TEXT_INFO, tr(fr, "Looking for your face…", "Regarde la caméra…"));
     }
     let res: Result<(bool, String), _> = if opts.keyring {
@@ -243,7 +247,7 @@ fn authenticate(pamh: *mut PamHandle, opts: &Opts) -> c_int {
     match res {
         Ok((true, _)) => {
             log(libc::LOG_NOTICE, &format!("{service}: face accepted for {user}"));
-            if !silent {
+            if !silent && !greeter {
                 pam.say(PAM_TEXT_INFO, tr(fr, "Face recognized ✓", "Visage reconnu ✓"));
             }
             PAM_SUCCESS
